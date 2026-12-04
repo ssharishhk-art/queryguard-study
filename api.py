@@ -314,11 +314,47 @@ def write_exam_draft(
     mode: str = "exam_notes",
     problem_input: str = "",
 ):
-    marks_guidance = {
-        2: "Keep concise (3-5 lines max): direct answer + 2 crisp bullets.",
-        8: "Provide a clear 8-mark answer: core concepts, structured explanation, and a brief example or diagram if applicable.",
-        13: "Provide a complete 13-mark exam answer: definition, every relevant subtype/property/step from the notes, step-by-step example/calculation, and a Mermaid diagram.",
-    }[marks]
+    if marks == 2:
+        marks_guidance = (
+            "STRICT LENGTH: 40 to 70 words maximum. Do NOT exceed 70 words.\n"
+            "ALLOWED HEADINGS ONLY (in this exact order):\n"
+            "### Simple Definition  (2 crisp sentences + 2 short bullet points)\n"
+            f"### Source Pages  (list ONLY exact page numbers from {picked_pages} used, as \"- Page X\")\n"
+            "FORBIDDEN: Do NOT include 'Detailed Exam Explanation', 'Key Points to Remember', long examples, or diagrams."
+        )
+    elif marks == 5:
+        diagram_note = (
+            "Include a brief diagram or step table ONLY because mode is solve_numerical."
+            if mode == "solve_numerical"
+            else "Do NOT include any Mermaid diagram or ASCII diagram."
+        )
+        marks_guidance = (
+            "STRICT LENGTH: 130 to 200 words maximum. Do NOT exceed 200 words.\n"
+            "ALLOWED HEADINGS ONLY (in this exact order):\n"
+            "### Simple Definition  (2 concise sentences)\n"
+            "### Key Explanation  (4-5 concise bullet points + 1 brief example from notes if relevant)\n"
+            f"### Source Pages  (list ONLY exact page numbers from {picked_pages} used, as \"- Page X\")\n"
+            f"DIAGRAM RULE: {diagram_note}"
+        )
+    elif marks == 8:
+        marks_guidance = (
+            "TARGET LENGTH: 250 to 350 words.\n"
+            "REQUIRED HEADINGS (in this exact order):\n"
+            "### Simple Definition\n"
+            "### Detailed Explanation\n"
+            "### Worked Example / Diagram  (include a brief worked example or clean ```mermaid diagram using simple alphanumeric IDs like A[\"Start\"] when helpful)\n"
+            f"### Source Pages  (list ONLY exact page numbers from {picked_pages} used, as \"- Page X\")"
+        )
+    else:
+        marks_guidance = (
+            "TARGET LENGTH: 450 to 650 words (comprehensive university exam answer).\n"
+            "REQUIRED HEADINGS (in this exact order):\n"
+            "### Simple Definition\n"
+            "### Detailed Exam Explanation\n"
+            "### Worked Solution / Diagram  (include a step-by-step worked example/calculation and a clean ```mermaid flowchart/graph using simple alphanumeric node IDs like A, B, C and quoted labels like A[\"Start: S\"])\n"
+            "### Key Points to Remember\n"
+            f"### Source Pages  (list ONLY exact page numbers from {picked_pages} used, as \"- Page X\")"
+        )
 
     mode_instructions = {
         "exam_notes": (
@@ -340,7 +376,9 @@ def write_exam_draft(
 
     prompt = f"""
 You are a strict university exam assistant for a B.Tech student.
-TARGET DEPTH ({marks} MARKS): {marks_guidance}
+TARGET DEPTH ({marks} MARKS):
+{marks_guidance}
+
 MODE ({mode}): {mode_instructions}
 
 STUDENT QUESTION:
@@ -351,15 +389,9 @@ RETRIEVED NOTES EXCERPTS (Allowed Source Pages: {picked_pages}):
 
 STRICT RULES:
 1. NO greetings or filler intros. Start immediately with "### Simple Definition".
-2. If the core concept/algorithm/framework required by the question is completely absent from the Retrieved Notes Excerpts, output ONLY:
+2. Strictly obey the word count ceiling and allowed headings for {marks} MARKS above.
+3. If the core concept/algorithm/framework required by the question is completely absent from the Retrieved Notes Excerpts, output ONLY:
    "This topic does not appear to be covered in the retrieved pages of your uploaded notes."
-3. DIAGRAM RULE: When a diagram, flowchart, architecture, state transition, or search tree helps explain the answer (especially for 8 or 13 marks), include a clean Mermaid flowchart/graph inside a ```mermaid code block (use simple alphanumeric node IDs like A, B, C and quoted labels like A["Start: S"] so Mermaid renders reliably).
-4. Use these Markdown headings:
-   ### Simple Definition
-   ### Detailed Exam Explanation
-   ### Worked Solution / Diagram  (include when solving a problem, giving an example, or showing a diagram)
-   ### Key Points to Remember
-   ### Source Pages  (list ONLY exact page numbers from {picked_pages} used for the notes concepts, as "- Page X: ...")
 """
     return generate_with_fallback(client, prompt, temperature=0.15, json_mode=False)
 
@@ -492,7 +524,7 @@ def startup_load_index():
 class AskRequest(BaseModel):
     question: str = Field(..., min_length=3, description="Student exam question or problem prompt")
     problem_input: str = Field(default="", description="Optional numerical graph/edges/values or scenario details")
-    marks: Literal[2, 8, 13] = Field(default=13, description="Target exam mark weight")
+    marks: Literal[2, 5, 8, 13] = Field(default=5, description="Target exam mark weight")
     mode: Literal["exam_notes", "solve_numerical", "apply_concept"] = Field(
         default="exam_notes",
         description="Answering mode: exam_notes, solve_numerical, or apply_concept",
@@ -600,7 +632,13 @@ def ask_question(req: AskRequest):
     try:
         t0 = time.time()
         expanded_query, extra_terms = expand_query(client, req.question, req.problem_input, req.mode)
-        top_chunks = hybrid_search_with_neighbors(client, expanded_query, top_k=6, max_chunks=12)
+        if req.marks == 2:
+            top_k, max_chunks = 3, 4
+        elif req.marks == 5:
+            top_k, max_chunks = 4, 6
+        else:
+            top_k, max_chunks = 6, 12
+        top_chunks = hybrid_search_with_neighbors(client, expanded_query, top_k=top_k, max_chunks=max_chunks)
         search_sec = round(time.time() - t0, 2)
 
         picked_pages = sorted({c["page"] for c in top_chunks})
